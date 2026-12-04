@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STRATA // 2.5D Relief Engine</title>
+<style>
+:root{--paper:#F4F4F2;--panel:#EAEAE8;--ink:#181818;--line:#222;--accent:#D94E28;color-scheme:light}
+*{box-sizing:border-box;border-radius:0}
+html,body{margin:0;height:100%;overflow:hidden}
+body,button,input,select{font:11px ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;letter-spacing:.06em;font-variant-numeric:tabular-nums;text-transform:uppercase;color:var(--ink)}
+body{background:var(--paper);display:grid;grid-template-rows:minmax(0,1fr) 24px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 310px;min-height:0}
+.stage{position:relative;min-width:0;overflow:hidden;background:var(--paper)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.reticle{position:absolute;pointer-events:none;display:none;outline:1px solid var(--accent);clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 0,2px 2px,2px calc(100% - 2px),calc(100% - 2px) calc(100% - 2px),calc(100% - 2px) 2px,2px 2px);background:var(--accent)}
+.hud{position:absolute;pointer-events:none;top:16px;left:16px;background:var(--paper);border:1px solid var(--line);padding:7px 9px;display:flex;align-items:center;gap:8px}
+.hud::before,.indicator{content:'';display:inline-block;width:6px;height:6px;background:var(--accent);flex:none}
+#error{position:absolute;inset:40% 10% auto;background:var(--paper);border:1px solid var(--line);padding:16px;text-transform:none;white-space:pre-wrap}
+aside{min-height:0;overflow:auto;border-left:1px solid var(--line);background:var(--panel);scrollbar-width:thin}
+header{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:11px 10px;border-bottom:1px solid var(--line)}
+.brand{font-weight:900;font-size:16px;letter-spacing:.05em;white-space:nowrap}
+.brand small{font-size:11px}.subtitle{margin-top:4px}
+section{padding:8px 10px;border-bottom:1px solid var(--line)}
+h2{margin:0 0 7px;font-size:11px;display:flex;align-items:center;justify-content:space-between}
+button,select,input:not([type=range]){min-width:0;border:1px solid var(--line);background:var(--panel)}
+button,select{min-height:24px;padding:3px 5px}
+button{cursor:pointer}
+button:hover:not(:disabled),select:hover{background:var(--paper)}
+button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--ink);color:var(--paper)}
+button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.grid{display:grid;border-left:1px solid var(--line);border-top:1px solid var(--line)}
+.grid button{border-width:0 1px 1px 0}
+.materials{grid-template-columns:repeat(2,1fr)}
+.materials button{text-align:left;padding-left:7px;min-height:28px}
+.materials span{display:inline-block;width:19px;opacity:.65}
+.modes,.swatches,.actions{grid-template-columns:repeat(5,1fr)}
+.actions{grid-template-columns:repeat(3,1fr)}
+.swatches button{background:var(--swatch)!important;min-height:19px;position:relative}
+.swatches button[aria-pressed=true]::after{content:'';position:absolute;inset:3px;border:2px solid var(--paper);outline:1px solid var(--ink)}
+.colors{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.colors label{display:flex;align-items:center;gap:4px}
+input[type=color]{width:26px;height:22px;padding:2px;cursor:pointer}
+input[type=text]{width:67px;height:22px;padding:3px}
+.slider{display:grid;grid-template-columns:91px minmax(0,1fr) 36px;gap:6px;align-items:center;min-height:19px}
+.slider output{text-align:right}
+input[type=range]{appearance:none;width:100%;height:2px;margin:0;background:var(--line);cursor:pointer}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:10px;height:14px;background:var(--ink);border:0;border-radius:0}
+input[type=range]::-moz-range-thumb{width:10px;height:14px;background:var(--ink);border:0;border-radius:0}
+.split{display:flex;gap:7px;align-items:center;justify-content:space-between}
+.split select{flex:1}.option{display:flex;align-items:center;gap:6px;margin-top:6px}
+input[type=checkbox]{accent-color:var(--ink);margin:0}
+.exports{margin-top:5px;grid-template-columns:repeat(2,1fr)}
+footer{display:flex;align-items:center;border-top:1px solid var(--line);background:var(--panel);overflow:hidden;white-space:nowrap}
+footer span{padding:0 8px;line-height:23px;border-right:1px solid var(--line)}
+footer span:last-child{border-right:0}
+dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:12px;width:min(360px,95vw)}
+dialog::backdrop{background:rgba(24,24,24,.4)}
+dl{display:grid;grid-template-columns:auto 1fr;margin:8px 0}
+dt,dd{margin:0;padding:5px;border-bottom:1px solid var(--line)}
+@media(max-width:640px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(140px,1fr) minmax(140px,44%)}aside{border-left:0;border-top:1px solid var(--line)}.hud{top:7px;left:7px}footer span{padding:0 4px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-label="STRATA relief drawing canvas"></canvas>
+    <div class="reticle" id="reticle" aria-hidden="true"></div>
+    <div class="hud">Heightmap / 2048 × 2048</div>
+    <div id="error" role="alert" hidden></div>
+  </div>
+  <aside aria-label="Relief controls">
+    <header>
+      <div><div class="brand">STRATA <small>// v1.0</small></div><div class="subtitle">2.5D Relief Engine</div></div>
+      <div><button id="keys">Keys</button> <button id="reset">Reset</button></div>
+    </header>
+    <section><h2>Material <i class="indicator" aria-hidden="true"></i></h2><div class="grid materials" id="materials"></div></section>
+    <section><h2>Draw mode</h2><div class="grid modes" id="modes"></div></section>
+    <section>
+      <h2>Colour</h2><div class="grid swatches" id="swatches"></div>
+      <div class="colors">
+        <label>Ink <input type="color" id="colour" aria-label="Brush colour"><input type="text" id="hex" aria-label="Brush HEX code" maxlength="7" spellcheck="false"></label>
+        <label>Background <input type="color" id="background" value="#f4f4f2"></label>
+      </div>
+    </section>
+    <section><h2>Geometry / Texture</h2><div id="geometry"></div><label class="option" id="weldRow" hidden style="display:none"><input id="weld" type="checkbox"> Weld seams</label></section>
+    <section><label class="split">Mirror symmetry <select id="symmetry"><option>Off</option><option>Horizontal</option><option>Vertical</option><option>Both</option><option>Radial 4x</option><option>Radial 8x</option><option>Radial 16x</option></select></label></section>
+    <section><h2>Lighting</h2><div id="lighting"></div></section>
+    <section>
+      <h2>Actions</h2>
+      <div class="grid actions"><button id="undo">Undo</button><button id="redo">Redo</button><button id="clear">Clear</button></div>
+      <div class="grid exports"><button id="png">Export PNG</button><button id="jpg">Export JPG</button></div>
+    </section>
+  </aside>
+</main>
+<footer aria-label="Drawing status"><span id="coords">X — Y —</span><span id="zoom">100%</span><span id="strokes">0 strokes</span><span id="active"></span></footer>
+<dialog id="shortcuts">
+  <div class="split"><strong>Keyboard shortcuts</strong><form method="dialog"><button>Close</button></form></div>
+  <dl><dt>1–8</dt><dd>Select material</dd><dt>Q / W / E / R / T</dt><dd>Select draw mode</dd><dt>Wheel</dt><dd>Zoom at cursor</dd><dt>Space + drag</dt><dd>Pan</dd><dt>Shift + drag</dt><dd>Draw straight line</dd><dt>Ctrl / Cmd + Z</dt><dd>Undo</dd><dt>Ctrl / Cmd + Shift + Z</dt><dd>Redo</dd><dt>0</dt><dd>Fit canvas</dd><dt>?</dt><dd>Show shortcuts</dd></dl>
+</dialog>
+<script>
+'use strict';
+const SIZE = 2048;
+const BATCH = 24;
+const TAU = Math.PI * 2;
+const $ = id => document.getElementById(id);
+const materials = [
+  ['Plasticine','#738C78','#B56551','#C5A578','#767B96','#AAA39B'],
+  ['Molten Metal','#9DA6AE','#B77B51','#C2AA63','#607A88','#4B515C'],
+  ['Carved Metal','#677985','#797265','#AB9685','#506663','#AAADB1'],
+  ['Recycled Plastic','#2F6F4F','#4D6586','#C88940','#AB5957','#A0A889'],
+  ['Fused Drops','#A2ADC2','#778F97','#B49575','#9184A3','#BFC6CB'],
+  ['Ribbed Metal','#7C8A92','#A67E5C','#626979','#8D9789','#B2A89B'],
+  ['Ink','#181818','#263E62','#784139','#2F6F4F','#633D62'],
+  ['Negative Ink','#181818','#263E62','#784139','#2F6F4F','#633D62']
+];
+const modes = ['Raise','Stack','Plate','Press','Erase'];
+const controls = {
+  size:['Size',5,280,112,''],
+  convexity:['Convexity',1,100,54,'%'],
+  roughness:['Roughness',0,100,24,'%'],
+  dents:['Dents',0,100,15,'%'],
+  grain:['Grain',0,100,28,'%'],
+  angle:['Light angle',0,360,315,'°'],
+  elevation:['Elevation',10,85,42,'°'],
+  bevel:['Bevel / glow',0,100,42,'%']
+};
+const vertexSource = `#version 300 es
+void main(){
+  vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+  gl_Position=vec4(p*2.0-1.0,0,1);
+}`;
+const stampSource = `#version 300 es
+precision highp float;
+uniform highp sampler2D uMap;
+uniform vec4 uSegments[${BATCH}];
+uniform vec2 uPressure[${BATCH}];
+uniform int uCount,uBrush,uMode,uWeld;
+uniform float uSize,uHeight,uRough,uDents,uGrain,uColour;
+out vec4 result;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){
+  vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.0),f.x),f.y);
+}
+float smoothMax(float a,float b,float k){
+  float h=max(k-abs(a-b),0.0)/k;
+  return max(a,b)+h*h*k*.25;
+}
+void main(){
+  vec2 p=gl_FragCoord.xy;
+  vec4 data=texelFetch(uMap,ivec2(p),0);
+  for(int i=0;i<${BATCH};i++){
+    if(i>=uCount) break;
+    vec4 s=uSegments[i];
+    vec2 d=s.zw-s.xy;
+    float lengthSquared=dot(d,d);
+    float t=lengthSquared>.001?clamp(dot(p-s.xy,d)/lengthSquared,0.0,1.0):0.0;
+    vec2 delta=p-(s.xy+d*t);
+    float pressure=mix(uPressure[i].x,uPressure[i].y,t);
+    float radius=uSize*.5*mix(.35,1.0,pressure);
+    float dist=length(delta)/radius;
+    if(dist>1.68) continue;
+    float rough=noise(p*.12)-.5;
+    dist+=rough*uRough*.25*smoothstep(.45,1.05,dist);
+    float profile=sqrt(max(0.0,1.0-dist*dist));
+    float edge=1.0-smoothstep(.84,1.0,dist);
+    float angle=lengthSquared>.001?atan(d.y,d.x):0.0;
+    float textureValue=uGrain*.88;
+    float old=data.r;
+    float load=uHeight*mix(.45,1.0,pressure);
+    if(uBrush==0) profile=pow(profile,1.65);
+    if(uBrush==1 && uWeld==1){
+      float seam=pow(.5+.5*cos(dot(p,vec2(cos(angle),sin(angle)))*.22),8.0);
+      profile*=.88+.20*seam;
+      textureValue+=1.0;
+    }
+    if(uBrush==2) profile=pow(max(0.0,1.0-dist),.63);
+    if(uBrush==3) profile=pow(profile,.42);
+    if(uBrush==4) profile=pow(profile,.66);
+    if(uBrush==5){
+      vec2 normal=vec2(-sin(angle),cos(angle));
+      float across=dot(delta,normal)/radius;
+      float rib=.5+.5*cos(across*25.132741);
+      profile*=.34+.66*pow(rib,.76);
+    }
+    if(uBrush>=6) profile=pow(edge,.45);
+    profile*=1.0-uDents*.56*pow(noise(p*.053),4.0);
+    if(uBrush==7 && uMode<3){
+      if(dist<.79){
+        data.r*=smoothstep(.53,.79,dist);
+        if(data.r<.002) data=vec4(0);
+        continue;
+      }
+      float halo=smoothstep(.79,.88,dist)*(1.0-smoothstep(.92,1.52,dist));
+      if(halo>.015 && halo*load>=old*.96) data=vec4(halo*load,uColour,textureValue,angle);
+      continue;
+    }
+    if(edge<=.001) continue;
+    float amount=load*profile*edge;
+    float height=old;
+    if(uMode==0){
+      height=max(old,amount);
+      if(uBrush==4 && old>.002 && amount>.002){
+        height=min(smoothMax(old,amount,.16*load),max(old,load));
+      }else if(old>0.0 && abs(old-amount)>.035){
+        height+=min(old,amount)*.025*edge;
+      }
+    }
+    if(uMode==1) height=old+amount*.27;
+    if(uMode==2) height=mix(old,uHeight,edge);
+    if(uMode==3) height=max(0.0,old-amount*.30);
+    if(uMode==4) height=mix(old,0.0,edge);
+    data.r=clamp(height,0.0,3.0);
+    if(data.r<.001){data=vec4(0);continue;}
+    bool replace=uMode==1 || uMode==2 || (uMode==0 && amount>=old*.99);
+    if(replace) data.gba=vec3(uColour,textureValue,angle);
+  }
+  result=data;
+}`;
+const renderSource = `#version 300 es
+precision highp float;
+uniform highp sampler2D uMap,uPalette;
+uniform vec2 uOrigin;
+uniform float uScale,uBevel;
+uniform vec3 uBackground,uLight;
+uniform bool uTransparent,uExport;
+out vec4 result;
+const vec2 bounds=vec2(${SIZE - 1}.0);
+vec4 field(vec2 p){return texelFetch(uMap,ivec2(clamp(p,vec2(0),bounds)),0);}
+float heightAt(vec2 p){return field(p).r;}
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){
+  vec2 p=(gl_FragCoord.xy-uOrigin)/uScale;
+  bool inside=all(greaterThanEqual(p,vec2(0))) && all(lessThan(p,bounds+1.0));
+  if(!inside){result=vec4(uBackground*.945,1);return;}
+  vec4 data=field(p);
+  float h=data.r;
+  vec2 dx=vec2(2,0),dy=dx.yx;
+  float e=heightAt(p+dx),w=heightAt(p-dx),n=heightAt(p+dy),s=heightAt(p-dy);
+  float ring=(heightAt(p+dx*4.0)+heightAt(p-dx*4.0)+heightAt(p+dy*4.0)+heightAt(p-dy*4.0))*.25;
+  float occlusion=clamp((ring-h)*.38,0.0,.32);
+  if(h<.001){
+    vec3 paper=uBackground*(1.0-occlusion);
+    if(!uExport && min(min(p.x,p.y),min(bounds.x-p.x,bounds.y-p.y))*uScale<1.0) paper=vec3(.133);
+    result=uTransparent?vec4(0):vec4(paper,1);
+    return;
+  }
+  int key=int(data.g+.5);
+  int material=key%8;
+  int index=key/8;
+  vec3 base=texelFetch(uPalette,ivec2(index%256,index/256),0).rgb;
+  float grain=fract(data.b)/.88;
+  float micro=(hash(floor(p))-.5)*grain;
+  vec3 normal=normalize(vec3((w-e)*8.0,(s-n)*8.0,1.0));
+  vec3 halfVector=normalize(uLight+vec3(0,0,1));
+  float diffuse=max(dot(normal,uLight),0.0);
+  float reflection=max(dot(normal,halfVector),0.0);
+  float bevel=clamp(length(vec2(w-e,s-n))*2.8,0.0,1.0)*uBevel;
+  float gloss=0.06, exponent=15.0, ambient=.70;
+  if(material==1){gloss=.93;exponent=72.0;ambient=.49;}
+  if(material==2){gloss=.64;exponent=46.0;ambient=.47;}
+  if(material==3){
+    gloss=.20;exponent=24.0;
+    vec2 cell=floor(p/5.0);
+    float chip=hash(cell);
+    vec2 offset=fract(p/5.0)-.5;
+    if(chip>.84 && abs(offset.x+offset.y*.42)+abs(offset.y)*.7<.48){
+      vec3 fleck=.26+.68*cos(chip*110.0+vec3(0,2.1,4.2))*.5+.34;
+      base=mix(base,fleck,.76);
+    }
+  }
+  if(material==4){gloss=1.16;exponent=100.0;ambient=.38;}
+  if(material==5){gloss=.80;exponent=53.0;ambient=.37;}
+  vec3 shaded=base*(ambient+diffuse*.57-occlusion+micro*.28);
+  shaded+=vec3(gloss*pow(reflection,exponent)*(.45+.55*diffuse));
+  if(material==1 || material==2 || material==4 || material==5){
+    float reflectedBand=pow(max(0.0,1.0-abs(normal.y*.88+normal.x*.35+.14)*2.6),5.0);
+    shaded+=mix(vec3(.70,.80,.94),base,.35)*reflectedBand*gloss*.27;
+    if(material==1 && data.b>=1.0){
+      vec2 direction=vec2(cos(data.a),sin(data.a));
+      shaded+=pow(.5+.5*cos(dot(p,direction)*.22),8.0)*.12;
+    }
+  }
+  shaded+=bevel*(diffuse*.40-.10);
+  float alpha=smoothstep(.001,.020,h);
+  if(material>=6){
+    vec2 cell=floor(p/5.0);
+    vec2 jitter=vec2(hash(cell),hash(cell+71.0))-.5;
+    vec2 dotCenter=fract(p/5.0)-.5-jitter*.48;
+    float density=clamp(h*(material==7?2.05:1.75)*(.74+.42*diffuse),0.0,1.0);
+    float radius=sqrt(density)*(.47+hash(cell+3.0)*.24);
+    float width=max(.08,.12/uScale);
+    alpha=(1.0-smoothstep(radius-width,radius+width,length(dotCenter)))*smoothstep(.004,.038,h);
+    shaded=base*(.86+diffuse*.14);
+  }
+  shaded=clamp(shaded,0.0,1.0);
+  result=uTransparent?vec4(shaded,alpha):vec4(mix(uBackground*(1.0-occlusion),shaded,alpha),1);
+}`;
+const canvas = $('view');
+const state = {brush:0,mode:0,zoom:1,panX:0,panY:0,space:false,gesture:null,frame:0};
+let commands = [];
+let cursor = 0;
+let strokeCount = 0;
+let custom = {};
+try {
+  const saved = JSON.parse(localStorage.getItem('strata-colours-v1'));
+  if (saved && typeof saved === 'object') custom = saved;
+} catch {}
+const validHex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+const rgb = value => [1,3,5].map(offset => parseInt(value.slice(offset,offset+2),16));
+const val = id => $(id).valueAsNumber;
+const unit = id => val(id)/100;
+const clamp = (value,min,max) => Math.min(max,Math.max(min,value));
+const radians = degrees => degrees*Math.PI/180;
+
+for (const [id,[label,min,max,value,suffix]] of Object.entries(controls)) {
+  const row = document.createElement('label');
+  row.className = 'slider';
+  row.innerHTML = '<span></span><input type="range"><output></output>';
+  const [name,input,output] = row.children;
+  name.textContent = label;
+  Object.assign(input,{id,min,max,value});
+  output.setAttribute('for',id);
+  const update = () => {
+    output.value = input.value+suffix;
+    syncCursor();
+    requestRender();
+  };
+  input.addEventListener('input',update);
+  output.value = value+suffix;
+  $(id==='angle' || id==='elevation' || id==='bevel'?'lighting':'geometry').append(row);
+}
+
+function button(parent,label,action) {
+  const node = document.createElement('button');
+  node.textContent = label;
+  node.addEventListener('click',action);
+  parent.append(node);
+  return node;
+}
+const materialButtons = materials.map(([label],index) => {
+  const node = button($('materials'),label,() => selectBrush(index));
+  const number = document.createElement('span');
+  number.textContent = String(index+1).padStart(2,'0');
+  number.setAttribute('aria-hidden','true');
+  node.prepend(number);
+  return node;
+});
+const modeButtons = modes.map((label,index) => button($('modes'),label,() => selectMode(index)));
+function selectMode(index) {
+  state.mode = index;
+  modeButtons.forEach((node,i) => node.setAttribute('aria-pressed',i===index));
+}
+function setColour(value,save) {
+  if (!validHex(value)) return;
+  const colour = value.toUpperCase();
+  $('colour').value = colour;
+  $('hex').value = colour;
+  for (const node of $('swatches').children) node.setAttribute('aria-pressed',node.title===colour);
+  if (save) {
+    custom[state.brush] = colour;
+    try { localStorage.setItem('strata-colours-v1',JSON.stringify(custom)); } catch {}
+  }
+}
+function selectBrush(index) {
+  state.brush = index;
+  materialButtons.forEach((node,i) => node.setAttribute('aria-pressed',i===index));
+  $('active').textContent = materials[index][0];
+  $('weldRow').hidden = index!==1;
+  $('weldRow').style.display = index===1?'flex':'none';
+  $('swatches').replaceChildren();
+  for (const colour of materials[index].slice(1)) {
+    const node = button($('swatches'),'',() => setColour(colour,true));
+    node.title = colour;
+    node.setAttribute('aria-label',colour);
+    node.style.setProperty('--swatch',colour);
+  }
+  setColour(validHex(custom[index])?custom[index]:materials[index][1],false);
+}
+$('colour').addEventListener('input',event => setColour(event.target.value,true));
+$('hex').addEventListener('change',event => {
+  const text = event.target.value.trim();
+  const value = text.startsWith('#')?text:'#'+text;
+  if (validHex(value)) setColour(value,true);
+  else event.target.value = $('colour').value.toUpperCase();
+});
+$('hex').addEventListener('keydown',event => { if (event.key==='Enter') event.target.blur(); });
+
+const gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
+let stampProgram,renderProgram,targets,palette,current=0;
+let ready = false;
+let dirty = null;
+let colors = new Map();
+let lastPointer = null;
+const batchSegments = new Float32Array(BATCH*4);
+const batchPressure = new Float32Array(BATCH*2);
+
+function compile(kind,source) {
+  const shader = gl.createShader(kind);
+  gl.shaderSource(shader,source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+  return shader;
+}
+function program(fragment,uniforms) {
+  const vertex = compile(gl.VERTEX_SHADER,vertexSource);
+  const shader = compile(gl.FRAGMENT_SHADER,fragment);
+  const handle = gl.createProgram();
+  gl.attachShader(handle,vertex);
+  gl.attachShader(handle,shader);
+  gl.linkProgram(handle);
+  gl.deleteShader(vertex);
+  gl.deleteShader(shader);
+  if (!gl.getProgramParameter(handle,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(handle));
+  return {handle,u:Object.fromEntries(uniforms.map(name => [name,gl.getUniformLocation(handle,'u'+name)]))};
+}
+function texture(format,width,height) {
+  const handle = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,handle);
+  gl.texStorage2D(gl.TEXTURE_2D,1,format,width,height);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return handle;
+}
+function target(format) {
+  const image = texture(format,SIZE,SIZE);
+  const framebuffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,image,0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) throw new Error('Framebuffer is incomplete.');
+  return {image,framebuffer};
+}
+function clearMap() {
+  current = 0;
+  dirty = null;
+  gl.clearColor(0,0,0,0);
+  for (const buffer of targets) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER,buffer.framebuffer);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+}
+function colourKey(stroke) {
+  const colour = stroke.colour;
+  let index = colors.get(colour);
+  if (index===undefined) {
+    index = colors.size;
+    if (index===65536) {
+      const [r,g,b] = rgb(colour);
+      index = ((r*31/255|0)*2048+(g*63/255|0)*32+(b*31/255|0))%65536;
+    } else {
+      colors.set(colour,index);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,palette);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,index%256,index>>8,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([...rgb(colour),255]));
+    }
+  }
+  return index*8+stroke.brush;
+}
+function stamp(stroke,segments) {
+  if (!segments.length) return;
+  const key = colourKey(stroke);
+  const {handle,u} = stampProgram;
+  gl.useProgram(handle);
+  gl.uniform1i(u.Map,0);
+  gl.uniform1i(u.Brush,stroke.brush);
+  gl.uniform1i(u.Mode,stroke.mode);
+  gl.uniform1i(u.Weld,Number(stroke.weld));
+  gl.uniform1f(u.Size,stroke.size);
+  gl.uniform1f(u.Height,stroke.height);
+  gl.uniform1f(u.Rough,stroke.rough);
+  gl.uniform1f(u.Dents,stroke.dents);
+  gl.uniform1f(u.Grain,stroke.grain);
+  gl.uniform1f(u.Colour,key);
+  gl.viewport(0,0,SIZE,SIZE);
+  for (let offset=0;offset<segments.length;offset+=BATCH) {
+    const batch = segments.slice(offset,offset+BATCH);
+    const margin = stroke.size*.85+2;
+    let left=SIZE,right=0,bottom=SIZE,top=0;
+    batch.forEach(([a,b],i) => {
+      batchSegments.set([a.x,a.y,b.x,b.y],i*4);
+      batchPressure.set([a.p,b.p],i*2);
+      left=Math.min(left,a.x,b.x);right=Math.max(right,a.x,b.x);
+      bottom=Math.min(bottom,a.y,b.y);top=Math.max(top,a.y,b.y);
+    });
+    left=clamp(Math.floor(left-margin),0,SIZE);
+    bottom=clamp(Math.floor(bottom-margin),0,SIZE);
+    right=clamp(Math.ceil(right+margin),0,SIZE);
+    top=clamp(Math.ceil(top+margin),0,SIZE);
+    if (right<=left || top<=bottom) continue;
+    const src = targets[current];
+    const dst = targets[1-current];
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,src.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,dst.framebuffer);
+    // Before the next swap, synchronize only the region written by the previous pass.
+    if (dirty) gl.blitFramebuffer(...dirty,...dirty,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,src.image);
+    gl.uniform1i(u.Count,batch.length);
+    gl.uniform4fv(u['Segments[0]'],batchSegments);
+    gl.uniform2fv(u['Pressure[0]'],batchPressure);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(left,bottom,right-left,top-bottom);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.disable(gl.SCISSOR_TEST);
+    dirty=[left,bottom,right,top];
+    current=1-current;
+  }
+}
+
+function viewRect(width,height) {
+  const scale=Math.min(width,height)*.92*state.zoom/SIZE;
+  return {scale,x:(width-SIZE*scale)*.5+state.panX,y:(height-SIZE*scale)*.5+state.panY};
+}
+function draw(target,width,height,view,transparent,exporting) {
+  const {handle,u} = renderProgram;
+  const azimuth=radians(val('angle'));
+  const elevation=radians(val('elevation'));
+  gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+  gl.viewport(0,0,width,height);
+  gl.useProgram(handle);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D,targets[current].image);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D,palette);
+  gl.uniform1i(u.Map,0);
+  gl.uniform1i(u.Palette,1);
+  gl.uniform2f(u.Origin,view.x,view.y);
+  gl.uniform1f(u.Scale,view.scale);
+  gl.uniform1f(u.Bevel,unit('bevel'));
+  gl.uniform3fv(u.Background,rgb($('background').value).map(value => value/255));
+  gl.uniform3f(u.Light,Math.cos(azimuth)*Math.cos(elevation),Math.sin(azimuth)*Math.cos(elevation),Math.sin(elevation));
+  gl.uniform1i(u.Transparent,Number(transparent));
+  gl.uniform1i(u.Export,Number(exporting));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function render() {
+  state.frame=0;
+  if (!ready) return;
+  flush();
+  const rect=canvas.getBoundingClientRect();
+  const ratio=Math.min(window.devicePixelRatio||1,2);
+  const width=Math.max(1,Math.round(rect.width*ratio));
+  const height=Math.max(1,Math.round(rect.height*ratio));
+  if(canvas.width!==width) canvas.width=width;
+  if(canvas.height!==height) canvas.height=height;
+  const view=viewRect(rect.width,rect.height);
+  draw(null,width,height,{x:view.x*ratio,y:view.y*ratio,scale:view.scale*ratio},false,false);
+}
+function requestRender() {
+  if (ready && !state.frame) state.frame=requestAnimationFrame(render);
+}
+function syncHistory() {
+  $('undo').disabled=cursor===0;
+  $('redo').disabled=cursor===commands.length;
+  $('clear').disabled=strokeCount===0;
+  $('strokes').textContent=strokeCount+' '+(strokeCount===1?'stroke':'strokes');
+}
+function record(command) {
+  commands.length=cursor;
+  commands.push(command);
+  cursor++;
+  strokeCount=command?strokeCount+1:0;
+  syncHistory();
+}
+function replay() {
+  clearMap();
+  strokeCount=0;
+  let start=cursor-1;
+  while(start>=0 && commands[start]) start--;
+  for(let i=start+1;i<cursor;i++){
+    stamp(commands[i],commands[i].segments);
+    strokeCount++;
+  }
+  syncHistory();
+  requestRender();
+}
+function undo() { if(ready && !state.gesture && cursor>0){cursor--;replay();} }
+function redo() { if(ready && !state.gesture && cursor<commands.length){cursor++;replay();} }
+function clearDrawing() {
+  if (!ready || state.gesture || !strokeCount) return;
+  clearMap();
+  record(null);
+  requestRender();
+}
+function fit() {
+  state.zoom=1;
+  state.panX=0;
+  state.panY=0;
+  $('zoom').textContent='100%';
+  syncCursor();
+  requestRender();
+}
+
+function point(event) {
+  const rect=canvas.getBoundingClientRect();
+  const view=viewRect(rect.width,rect.height);
+  return {
+    x:(event.clientX-rect.left-view.x)/view.scale,
+    y:(rect.bottom-event.clientY-view.y)/view.scale,
+    p:event.pointerType==='pen'?clamp(event.pressure||.05,.05,1):1
+  };
+}
+function syncCursor() {
+  if (!lastPointer) return;
+  const rect=canvas.getBoundingClientRect();
+  const view=viewRect(rect.width,rect.height);
+  const p=point(lastPointer);
+  const inside=p.x>=0 && p.y>=0 && p.x<SIZE && p.y<SIZE;
+  $('coords').textContent=inside?'X '+Math.floor(p.x)+' Y '+(SIZE-1-Math.floor(p.y)):'X — Y —';
+  const reticle=$('reticle');
+  const diameter=Math.max(5,val('size')*view.scale);
+  reticle.style.display=inside && !state.space && lastPointer.pointerType!=='touch'?'block':'none';
+  reticle.style.width=reticle.style.height=diameter+'px';
+  reticle.style.left=lastPointer.clientX-rect.left-diameter/2+'px';
+  reticle.style.top=lastPointer.clientY-rect.top-diameter/2+'px';
+}
+function symmetries(choice) {
+  if(choice>=4){
+    const count=2**(choice-2);
+    return Array.from({length:count},(_,i) => {
+      const angle=TAU*i/count,c=Math.cos(angle),s=Math.sin(angle);
+      return p => ({x:SIZE/2+(p.x-SIZE/2)*c-(p.y-SIZE/2)*s,y:SIZE/2+(p.x-SIZE/2)*s+(p.y-SIZE/2)*c,p:p.p});
+    });
+  }
+  const transforms=[p=>p];
+  if (choice===1 || choice===3) transforms.push(p=>({...p,x:SIZE-p.x}));
+  if (choice===2 || choice===3) transforms.push(p=>({...p,y:SIZE-p.y}));
+  if (choice===3) transforms.push(p=>({...p,x:SIZE-p.x,y:SIZE-p.y}));
+  return transforms;
+}
+function append(gesture,a,b) {
+  const distinct=new Set();
+  for (const transform of gesture.transforms) {
+    const start=transform(a),end=transform(b);
+    const key=[start.x,start.y,end.x,end.y].map(value=>Math.round(value*100)).join('/');
+    if(distinct.has(key)) continue;
+    distinct.add(key);
+    gesture.stroke.segments.push([start,end]);
+  }
+}
+function interpolate(a,b,t) {
+  return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,p:a.p+(b.p-a.p)*t};
+}
+function advance(gesture,end,finish=false) {
+  let start=gesture.last;
+  const distance=Math.hypot(end.x-start.x,end.y-start.y);
+  const step=Math.max(1.5,gesture.stroke.size*.22*(.35+.65*(start.p+end.p)*.5));
+  const steps=Math.min(4096,Math.floor(distance/step));
+  for(let i=1;i<=steps;i++){
+    const next=interpolate(gesture.last,end,i*step/distance);
+    append(gesture,start,next);
+    start=next;
+  }
+  if(finish && Math.hypot(end.x-start.x,end.y-start.y)>.01){
+    append(gesture,start,end);
+    start=end;
+  }
+  gesture.last=start;
+}
+function flush() {
+  const gesture=state.gesture;
+  if (!gesture?.stroke) return;
+  const {stroke}=gesture;
+  stamp(stroke,stroke.segments.slice(gesture.applied));
+  gesture.applied=stroke.segments.length;
+}
+canvas.addEventListener('pointerdown',event => {
+  if (!ready || state.gesture || (event.button!==0 && event.button!==1)) return;
+  event.preventDefault();
+  canvas.setPointerCapture(event.pointerId);
+  if (state.space || event.button===1) {
+    state.gesture={id:event.pointerId,pan:true,x:event.clientX,y:event.clientY};
+    return;
+  }
+  const start=point(event);
+  if(start.x<0 || start.x>=SIZE || start.y<0 || start.y>=SIZE){
+    canvas.releasePointerCapture(event.pointerId);
+    return;
+  }
+  const stroke={brush:state.brush,mode:state.mode,colour:$('colour').value,size:val('size'),height:unit('convexity')*1.38,rough:unit('roughness'),dents:unit('dents'),grain:unit('grain'),weld:$('weld').checked,segments:[]};
+  const gesture={id:event.pointerId,stroke,transforms:symmetries($('symmetry').selectedIndex),straight:event.shiftKey,last:start,end:start,applied:0};
+  state.gesture=gesture;
+  if (!gesture.straight) append(gesture,start,start);
+  requestRender();
+});
+canvas.addEventListener('pointermove',event => {
+  lastPointer=event;
+  const gesture=state.gesture;
+  if (gesture?.id===event.pointerId) {
+    if (gesture.pan) {
+      state.panX+=event.clientX-gesture.x;
+      state.panY-=event.clientY-gesture.y;
+      gesture.x=event.clientX;
+      gesture.y=event.clientY;
+    } else {
+      const samples=event.getCoalescedEvents?.() || [];
+      for (const sample of samples.length?samples:[event]) {
+        gesture.end=point(sample);
+        if(!gesture.straight) advance(gesture,gesture.end);
+      }
+    }
+    requestRender();
+  }
+  syncCursor();
+});
+function endGesture(event) {
+  const gesture=state.gesture;
+  if (gesture?.id!==event.pointerId) return;
+  if (gesture.stroke) {
+    const end=event.type==='pointerup'?point(event):gesture.end;
+    end.p=gesture.end.p;
+    if (gesture.straight && Math.hypot(end.x-gesture.last.x,end.y-gesture.last.y)<.01) append(gesture,end,end);
+    else advance(gesture,end,true);
+    flush();
+    if (gesture.stroke.segments.length) record(gesture.stroke);
+  }
+  state.gesture=null;
+  requestRender();
+}
+for (const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,endGesture);
+canvas.addEventListener('pointerleave',() => {
+  lastPointer=null;
+  $('reticle').style.display='none';
+  $('coords').textContent='X — Y —';
+});
+canvas.addEventListener('wheel',event => {
+  event.preventDefault();
+  if (!ready || state.gesture) return;
+  const rect=canvas.getBoundingClientRect();
+  const anchor=point(event);
+  const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?rect.height:1);
+  state.zoom=clamp(state.zoom*Math.exp(-delta*.0015),.15,16);
+  const view=viewRect(rect.width,rect.height);
+  state.panX+=event.clientX-rect.left-(view.x+anchor.x*view.scale);
+  state.panY+=rect.bottom-event.clientY-(view.y+anchor.y*view.scale);
+  $('zoom').textContent=Math.round(state.zoom*100)+'%';
+  lastPointer=event;
+  syncCursor();
+  requestRender();
+},{passive:false});
+let exportTarget;
+function exportImage(transparent) {
+  if(!ready) return;
+  flush();
+  if(!exportTarget) exportTarget=target(gl.RGBA8);
+  draw(exportTarget.framebuffer,SIZE,SIZE,{x:0,y:0,scale:1},transparent,true);
+  const pixels=new Uint8Array(SIZE*SIZE*4);
+  gl.readPixels(0,0,SIZE,SIZE,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  const image=document.createElement('canvas');
+  image.width=image.height=SIZE;
+  const context=image.getContext('2d');
+  const data=context.createImageData(SIZE,SIZE);
+  const rowBytes=SIZE*4;
+  for(let y=0;y<SIZE;y++){
+    const offset=(SIZE-1-y)*rowBytes;
+    data.data.set(pixels.subarray(offset,offset+rowBytes),y*rowBytes);
+  }
+  context.putImageData(data,0,0);
+  const extension=transparent?'png':'jpg';
+  image.toBlob(blob => {
+    if(!blob) return;
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(blob);
+    link.download='strata-relief.'+extension;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  },transparent?'image/png':'image/jpeg',.94);
+}
+function reset() {
+  if(state.gesture) return;
+  clearDrawing();
+  for(const [id,[,,,value]] of Object.entries(controls)){
+    $(id).value=value;
+    $(id).dispatchEvent(new Event('input'));
+  }
+  $('background').value='#f4f4f2';
+  $('symmetry').selectedIndex=0;
+  $('weld').checked=false;
+  selectBrush(0);
+  selectMode(0);
+  fit();
+}
+$('background').addEventListener('input',requestRender);
+$('undo').addEventListener('click',undo);
+$('redo').addEventListener('click',redo);
+$('clear').addEventListener('click',clearDrawing);
+$('reset').addEventListener('click',reset);
+$('keys').addEventListener('click',() => $('shortcuts').showModal());
+$('png').addEventListener('click',() => exportImage(true));
+$('jpg').addEventListener('click',() => exportImage(false));
+window.addEventListener('keydown',event => {
+  if ($('shortcuts').open || event.target.matches?.('input,select,textarea,[contenteditable]')) return;
+  const key=event.key.toLowerCase();
+  if(event.ctrlKey || event.metaKey){
+    if(key==='z' || key==='y'){
+      event.preventDefault();
+      if(key==='y' || event.shiftKey) redo();
+      else undo();
+    }
+    return;
+  }
+  if(event.altKey) return;
+  if(event.code==='Space' && !event.target.matches?.('button')){
+    event.preventDefault();
+    state.space=true;
+    canvas.style.cursor='grab';
+    syncCursor();
+  }else if(/^[1-8]$/.test(key)) selectBrush(Number(key)-1);
+  else if('qwert'.includes(key) && key.length===1) selectMode('qwert'.indexOf(key));
+  else if(key==='0') fit();
+  else if(key==='?') $('shortcuts').showModal();
+});
+function releaseSpace() {
+  state.space=false;
+  canvas.style.cursor='';
+  syncCursor();
+}
+window.addEventListener('keyup',event => {if(event.code==='Space') releaseSpace();});
+window.addEventListener('blur',releaseSpace);
+selectBrush(0);
+selectMode(0);
+syncHistory();
+
+function initialize() {
+  if(!gl || !gl.getExtension('EXT_color_buffer_float')) throw new Error('This browser needs WebGL2 with EXT_color_buffer_float and hardware acceleration enabled.');
+  gl.bindVertexArray(gl.createVertexArray());
+  stampProgram=program(stampSource,['Map','Segments[0]','Pressure[0]','Count','Brush','Mode','Weld','Size','Height','Rough','Dents','Grain','Colour']);
+  renderProgram=program(renderSource,['Map','Palette','Origin','Scale','Bevel','Background','Light','Transparent','Export']);
+  targets=[target(gl.RGBA32F),target(gl.RGBA32F)];
+  palette=texture(gl.RGBA8,256,256);
+  colors=new Map();
+  exportTarget=null;
+  ready=true;
+  $('png').disabled=$('jpg').disabled=false;
+  $('error').hidden=true;
+  replay();
+}
+function showError(error) {
+  ready=false;
+  $('error').textContent='STRATA / '+error.message;
+  $('error').hidden=false;
+  $('png').disabled=$('jpg').disabled=true;
+}
+canvas.addEventListener('webglcontextlost',event => {
+  event.preventDefault();
+  if(state.gesture?.stroke?.segments.length) record(state.gesture.stroke);
+  state.gesture=null;
+  showError(new Error('Graphics context lost. Waiting for the browser to restore it.'));
+});
+canvas.addEventListener('webglcontextrestored',() => {
+  try { initialize(); } catch(error) { showError(error); }
+});
+try { initialize(); } catch(error) { showError(error); }
+new ResizeObserver(requestRender).observe(canvas);
+</script>
+</body>
+</html>
