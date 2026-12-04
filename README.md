@@ -2,7 +2,7 @@
 
 STRATA is a browser-based drawing tool for sculpting and shading 2.5D reliefs. Brush strokes modify a 2048 × 2048 heightmap and store material data alongside it. A WebGL2 render pass shades the surface in real time, so you can reposition the light after drawing. Export the full canvas as a transparent PNG or a JPEG composited over the selected background.
 
-[Live Demo](https://<username>.github.io/strata/)
+[Live Demo](https://nawal-io.github.io/strata/)
 
 ![STRATA Preview](./preview.png)
 
